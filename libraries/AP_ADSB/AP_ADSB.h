@@ -143,6 +143,9 @@ public:
         // data from a pressure sensor:
         bool baro_is_healthy;
         float baro_alt_press_diff_sea_level;
+        // altitude at which the standard atmosphere has our current
+        // pressure, comparable with the altitude broadcast by traffic
+        float pressure_alt_m;
 
     } _my_loc;
 
@@ -172,7 +175,8 @@ public:
     void set_is_auto_mode(const bool is_in_auto_mode) { out_state.is_in_auto_mode = is_in_auto_mode; }
     void set_is_flying(const bool is_flying) { out_state.is_flying = is_flying; }
 
-    // extract a location out of a vehicle item
+    // extract a location out of a vehicle item.  A pressure altitude is
+    // converted to AMSL if we know our own pressure altitude
     Location get_location(const adsb_vehicle_t &vehicle) const;
 
     // ADSB is considered enabled if there are any configured backends

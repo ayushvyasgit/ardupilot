@@ -367,6 +367,10 @@ void AP_ADSB::update(void)
     // pressure (in metres)
     if (loc.baro_is_healthy) {
         loc.baro_alt_press_diff_sea_level = baro.get_altitude_difference(SSL_AIR_PRESSURE, baro.get_pressure());
+        // get_altitude_difference() may use the measured ground
+        // temperature, but pressure altitude is defined using the
+        // standard atmosphere (valid up to 11km)
+        loc.pressure_alt_m = 153.8462f * SSL_AIR_TEMPERATURE * (1.0f - powf(baro.get_pressure() / SSL_AIR_PRESSURE, 0.190259f));
     }
 
     update(loc);
@@ -467,11 +471,21 @@ void AP_ADSB::determine_furthest_aircraft(void)
  */
 Location AP_ADSB::get_location(const adsb_vehicle_t &vehicle) const
 {
-    const Location loc = Location(
+    Location loc = Location(
         vehicle.info.lat,
         vehicle.info.lon,
         vehicle.info.altitude * 0.1f,
         Location::AltFrame::ABSOLUTE);
+
+    // Pressure altitudes are relative to the standard sea level
+    // pressure, not to today's.  Our own pressure altitude is in error
+    // by the same amount, so use that to correct the traffic's.
+    // vehicle.info is left alone as it is sent on to the GCS.
+    if (vehicle.info.altitude_type == ADSB_ALTITUDE_TYPE_PRESSURE_QNH &&
+        _my_loc.baro_is_healthy &&
+        !_my_loc.is_zero()) {
+        loc.offset_up_m(_my_loc.alt * 0.01f - _my_loc.pressure_alt_m);
+    }
 
     return loc;
 }
