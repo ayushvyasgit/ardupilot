@@ -22853,6 +22853,73 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.change_mode('GUIDED')
         self.do_RTL()
 
+    def AP_AvoidancePressureAltitude(self):
+        '''traffic reporting pressure altitude is compared correctly on a non-standard day'''
+        self.set_parameters({
+            "AVD_ENABLE": 1,
+            "ADSB_TYPE": 1,  # mavlink
+            "AVD_F_ACTION": mavutil.mavlink.MAV_COLLISION_ACTION_REPORT,
+        })
+
+        def check_traffic(altitude_type, reported_alt_m, want_m):
+            self.drain_mav()
+            tstart = self.get_sim_time()
+            while True:
+                if self.get_sim_time_cached() - tstart > 10:
+                    raise NotAchievedException("Did not get altitude_minimum_delta=%f" % want_m)
+                self.mav.mav.adsb_vehicle_send(
+                    37, # ICAO address
+                    int(here.lat * 1e7),
+                    int(here.lng * 1e7),
+                    altitude_type,
+                    int(reported_alt_m * 1000),
+                    0, # heading in cdeg
+                    0, # horizontal velocity cm/s
+                    0, # vertical velocity cm/s
+                    "bob".encode("ascii"), # callsign
+                    mavutil.mavlink.ADSB_EMITTER_TYPE_LIGHT,
+                    0, # time since last communication
+                    65535, # flags
+                    17 # squawk
+                )
+                m = self.assert_receive_message('COLLISION', timeout=5)
+                self.progress("altitude_minimum_delta: want=%f got=%f" %
+                              (want_m, m.altitude_minimum_delta))
+                if abs(m.altitude_minimum_delta - want_m) < 5:
+                    break
+            # what we pass on to the GCS must be as it was received
+            m = self.assert_receive_message('ADSB_VEHICLE', timeout=5, condition="ADSB_VEHICLE.ICAO_address==37")
+            if m.altitude_type != altitude_type:
+                raise NotAchievedException("altitude_type changed")
+            if abs(m.altitude * 0.001 - reported_alt_m) > 0.01:
+                raise NotAchievedException("altitude changed; want=%f got=%f" %
+                                           (reported_alt_m, m.altitude * 0.001))
+
+        # a constant offset on both barometers from boot is a day on
+        # which pressure altitude differs from true altitude by that
+        # much; the EKF still gets its altitude datum from the GPS.
+        for pressure_alt_error_m in 0, 150, -150:
+            self.start_subtest("Pressure altitude reads %dm high" % pressure_alt_error_m)
+            self.set_parameters({
+                "SIM_BARO_GLITCH": pressure_alt_error_m,
+                "SIM_BAR2_GLITCH": pressure_alt_error_m,
+            })
+            self.reboot_sitl()
+            self.wait_ready_to_arm()
+            here = self.get_location()
+            traffic_alt_m = here.get_alt_m(AltFrame.ABSOLUTE) + 50
+
+            check_traffic(
+                mavutil.mavlink.ADSB_ALTITUDE_TYPE_PRESSURE_QNH,
+                traffic_alt_m + pressure_alt_error_m,
+                50,
+            )
+            check_traffic(
+                mavutil.mavlink.ADSB_ALTITUDE_TYPE_GEOMETRIC,
+                traffic_alt_m,
+                50,
+            )
+
     def PAUSE_CONTINUE(self):
         '''Test MAV_CMD_DO_PAUSE_CONTINUE in AUTO mode'''
         self.load_mission(filename="copter_mission.txt", strict=False)
@@ -24069,6 +24136,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.EK3SrcSwitchPosDownReset,
             self.AP_Avoidance,
             self.AP_AvoidanceVertical,
+            self.AP_AvoidancePressureAltitude,
             self.GPSBlending,
             self.GPSWeightedBlending,
             self.DataFlashErase,
